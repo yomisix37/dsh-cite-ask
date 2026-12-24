@@ -1,12 +1,13 @@
 /**
  * Browser half of Cite & ask.
  *
- * The selection gesture on the Chat transcript is dispatched by the shipped
- * `message-quotes` interaction (id `quote`); the keyed cell it renders is the
- * one extension point for that gesture. This module shadows that cell at a
- * lower priority and renders one toolbar with both actions: the original
- * quote, and "ask" — an inline question editor whose result is written into
- * the composer as a Markdown blockquote followed by the numbered question.
+ * DSH 0.3 renders the selection bubble through the shipped `message-quotes`
+ * cell and lets other plugins append actions to it through the list slot
+ * `conversation.chat.selection-actions`. This module contributes one "Ask
+ * about this" button there; the built-in Quote action stays untouched. The
+ * question card is rendered as an absolutely positioned child of the
+ * selection surface, so it is not clipped by the pill's `overflow: hidden`
+ * and clicks inside it still count as inside the surface.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-cite-ask',
@@ -27,7 +28,6 @@ window.__ModuleLoader__.load({
 
     /** English dictionary. */
     const en = {
-      'action.quote': 'Quote',
       'action.ask': 'Ask about this',
       'compose.placeholder': 'What do you want to ask about this passage?',
       'compose.insert': 'Add question',
@@ -38,14 +38,12 @@ window.__ModuleLoader__.load({
       'compose.busy': 'Wait for the current message to finish before adding this.',
       'compose.failed': 'The composer did not accept the text. Try again.',
       'compose.failedPartial': 'The quote is already in the composer; only the question failed. Try again.',
-      'quote.failed': 'The composer does not accept a quote right now.',
       'entry': 'Question {n}: ',
       'label': 'Question',
     };
 
     /** Simplified Chinese dictionary. */
     const zh = {
-      'action.quote': '引用',
       'action.ask': '就这段提问',
       'compose.placeholder': '针对这一段，你想问什么？',
       'compose.insert': '加入提问',
@@ -56,7 +54,6 @@ window.__ModuleLoader__.load({
       'compose.busy': '请等当前消息发送完成后再加入。',
       'compose.failed': '输入框没有接受这段文字，请重试。',
       'compose.failedPartial': '引用已经在输入框里了，只差问题没写进去，请再试一次。',
-      'quote.failed': '输入框现在不接受引用，请稍后再试。',
       'entry': '问题 {n}：',
       'label': '问题',
     };
@@ -66,29 +63,29 @@ window.__ModuleLoader__.load({
      * accidental click outside the card does not throw the text away.
      */
     const pendingQuestions = new Map();
+    /** Passages whose quote was already placed in this Session (partial commit recovery). */
+    const placedQuotes = new Set();
     /** Recent composition state, so an IME Enter never commits half a word. */
     let compositionActive = false;
     let compositionEndedAt = 0;
 
     const CSS = [
-      '.ca-bar{display:flex;align-items:center;gap:2px;padding:2px;',
-      '--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);',
-      'background:var(--dsw-alias-button-floating-fill);border-radius:999px;',
-      'box-shadow:var(--dsw-elevation-panel);font-family:inherit}',
-      '.ca-bar-button{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-primary);',
-      'font-family:inherit;font-size:13px;line-height:1.4;padding:5px 10px;border-radius:999px;cursor:pointer}',
-      '.ca-bar-button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-      '.ca-bar-ask{font-weight:600}',
-      '.ca-card{box-sizing:border-box;width:340px;max-width:100%;display:flex;flex-direction:column;gap:8px;',
+      '.ca-action{padding:5px 10px;border:0;border-radius:0;background:transparent;',
+      'color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer}',
+      '.ca-action:focus-visible{background:var(--dsw-alias-button-floating-hover)}',
+      '.ca-action[aria-expanded="true"]{background:var(--dsw-alias-button-floating-hover)}',
+      '.ca-card{position:absolute;z-index:20;box-sizing:border-box;width:340px;',
+      'max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;',
+      'display:flex;flex-direction:column;gap:8px;',
       'padding:10px;--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);',
       'background:var(--dsw-alias-button-floating-fill);border-radius:12px;',
       'box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);',
       'font-family:inherit;text-align:start}',
       '.ca-passage{margin:0;padding-left:8px;border-left:2px solid var(--dsw-alias-state-business-primary);',
       'color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;white-space:pre-wrap;',
-      'word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}',
-      '.ca-note{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary)}',
-      '.ca-failed{font-size:11px;line-height:1.4;color:var(--dsw-alias-state-error-primary)}',
+      'word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;user-select:none}',
+      '.ca-note{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);user-select:none}',
+      '.ca-failed{font-size:11px;line-height:1.4;color:var(--dsw-alias-state-error-primary);user-select:none}',
       '.ca-input{box-sizing:border-box;width:100%;resize:none;padding:8px;border-radius:8px;',
       'border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);',
       'color:var(--dsw-alias-label-primary);font-family:inherit;font-size:13px;line-height:1.5;outline:none}',
@@ -103,7 +100,7 @@ window.__ModuleLoader__.load({
       '.ca-submit:disabled{background:var(--dsw-alias-button-primary-dimmed);cursor:default}',
       '.ca-ghost:disabled{opacity:.5;cursor:default}',
       '.ca-submit:focus-visible,.ca-ghost:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-      '@media (hover:hover){.ca-bar-button:hover{background:var(--dsw-alias-button-floating-hover)}',
+      '@media (hover:hover){.ca-action:hover{background:var(--dsw-alias-button-floating-hover)}',
       '.ca-ghost:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
       '.ca-submit:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}',
     ].join('');
@@ -168,10 +165,81 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Render the selection surface: a two-action toolbar that expands into the
-     * question editor.
-     * @param props - surface actions and framework hooks for this Session.
-     * @returns the toolbar, or the question card while composing.
+     * Visible area for a card near the selection: the viewport intersected with
+     * every ancestor that clips overflow, minus the composer seat on the bottom.
+     * @param surface - the positioned selection surface element.
+     * @returns visible bounds in viewport coordinates.
+     */
+    function visibleBounds(surface) {
+      const view = window;
+      const bounds = { left: 0, right: view.innerWidth, top: 0, bottom: view.innerHeight };
+      for (let node = surface; node !== null && node !== document.documentElement; node = node.parentElement) {
+        const style = view.getComputedStyle(node);
+        if (/(auto|scroll|hidden|clip)/u.test(style.overflowX)) {
+          const rect = node.getBoundingClientRect();
+          bounds.left = Math.max(bounds.left, rect.left);
+          bounds.right = Math.min(bounds.right, rect.right);
+        }
+        if (/(auto|scroll|hidden|clip)/u.test(style.overflowY)) {
+          const rect = node.getBoundingClientRect();
+          bounds.top = Math.max(bounds.top, rect.top);
+          bounds.bottom = Math.min(bounds.bottom, rect.bottom);
+        }
+      }
+      const root = surface.closest('[data-conversation-scroll]') ?? document;
+      const composer = root.querySelector?.('[data-composer-seat]');
+      if (composer !== null && composer !== undefined) {
+        const rect = composer.getBoundingClientRect();
+        if (rect.height > 0 && rect.top > bounds.top) bounds.bottom = Math.min(bounds.bottom, rect.top);
+      }
+      return bounds;
+    }
+
+    /**
+     * Compute the card's position relative to the selection surface, inside the
+     * transcript's visible (unclipped) area and above the composer seat when
+     * possible. Caps the card height to the available space so its footer stays
+     * reachable.
+     * @param surface - the positioned selection surface element.
+     * @param card - the question card element.
+     * @returns left, top and maxHeight offsets inside the surface.
+     */
+    function cardOffsets(surface, card) {
+      const margin = 8;
+      const surfaceRect = surface.getBoundingClientRect();
+      const cardWidth = card.getBoundingClientRect().width || 340;
+      const naturalHeight = card.scrollHeight || card.getBoundingClientRect().height || 200;
+      const bounds = visibleBounds(surface);
+      const left = Math.max(bounds.left + margin, Math.min(surfaceRect.left, bounds.right - cardWidth - margin));
+      const spaceBelow = bounds.bottom - margin - (surfaceRect.bottom + margin);
+      const spaceAbove = (surfaceRect.top - margin) - (bounds.top + margin);
+      let top;
+      let maxHeight;
+      if (naturalHeight <= spaceBelow || spaceBelow >= spaceAbove) {
+        top = surfaceRect.bottom + margin;
+        maxHeight = Math.max(80, spaceBelow);
+      } else {
+        const used = Math.min(naturalHeight, Math.max(80, spaceAbove));
+        top = surfaceRect.top - margin - used;
+        maxHeight = Math.max(80, spaceAbove);
+      }
+      return {
+        left: left - surfaceRect.left,
+        top: top - surfaceRect.top,
+        maxHeight,
+      };
+    }
+    /** @returns whether two offsets are the same. */
+    function sameOffsets(left, right) {
+      return left === right || (left !== null && right !== null
+        && left.left === right.left && left.top === right.top && left.maxHeight === right.maxHeight);
+    }
+
+    /**
+     * Render one "Ask about this" action inside the floating selection pill and,
+     * while composing, the question card anchored under it.
+     * @param props - selection callbacks and framework hooks for this Session.
+     * @returns the action button, plus the card while composing.
      */
     function CiteAskAction(props) {
       const { dismiss, readText, clearSelection, inputActions, useInput, useSession, sessionId, t } = props;
@@ -183,7 +251,12 @@ window.__ModuleLoader__.load({
       const [question, setQuestion] = React.useState('');
       const [notice, setNotice] = React.useState(null);
       const [quotePlaced, setQuotePlaced] = React.useState(false);
+      const [offsets, setOffsets] = React.useState(null);
       const inputRef = React.useRef(null);
+      const cardRef = React.useRef(null);
+      const buttonRef = React.useRef(null);
+      const cardId = React.useId();
+      const focusedFor = React.useRef(null);
       const memoryKey = passage === null ? null : `${sessionId}\u0000${passage.text}`;
 
       React.useEffect(() => {
@@ -191,13 +264,59 @@ window.__ModuleLoader__.load({
       }, [enabled, dismiss]);
 
       const composing = passage !== null;
+      React.useLayoutEffect(() => {
+        if (!composing) return;
+        const card = cardRef.current;
+        const surface = buttonRef.current?.closest('[data-text-interaction-surface]') ?? null;
+        if (card === null || surface === null) return;
+        const next = cardOffsets(surface, card);
+        setOffsets(previous => (sameOffsets(previous, next) ? previous : next));
+      }, [composing, passage]);
+
       React.useEffect(() => {
         if (!composing) return;
+        let frame = 0;
+        const schedule = () => {
+          if (frame !== 0) return;
+          frame = window.requestAnimationFrame(() => {
+            frame = 0;
+            const card = cardRef.current;
+            const surface = buttonRef.current?.closest('[data-text-interaction-surface]') ?? null;
+            if (card === null || surface === null) return;
+            const next = cardOffsets(surface, card);
+            setOffsets(previous => (sameOffsets(previous, next) ? previous : next));
+          });
+        };
+        schedule();
+        let resize;
+        if (typeof ResizeObserver === 'function') {
+          resize = new ResizeObserver(schedule);
+          if (cardRef.current !== null) resize.observe(cardRef.current);
+          const surface = buttonRef.current?.closest('[data-text-interaction-surface]') ?? null;
+          if (surface !== null) resize.observe(surface);
+          const root = surface?.closest('[data-conversation-scroll]') ?? document;
+          const composer = root.querySelector?.('[data-composer-seat]');
+          if (composer !== null && composer !== undefined) resize.observe(composer);
+        }
+        window.addEventListener('resize', schedule);
+        window.addEventListener('scroll', schedule, true);
+        return () => {
+          resize?.disconnect();
+          window.removeEventListener('resize', schedule);
+          window.removeEventListener('scroll', schedule, true);
+          if (frame !== 0) window.cancelAnimationFrame(frame);
+        };
+      }, [composing, passage, notice, phase]);
+
+      React.useEffect(() => {
+        if (!composing || offsets === null) return;
         const input = inputRef.current;
         if (input === null) return;
-        input.focus();
+        if (focusedFor.current === memoryKey) return;
+        focusedFor.current = memoryKey;
+        input.focus({ preventScroll: true });
         input.setSelectionRange(input.value.length, input.value.length);
-      }, [composing]);
+      }, [composing, passage, offsets, memoryKey]);
 
       if (!enabled) return null;
 
@@ -207,24 +326,18 @@ window.__ModuleLoader__.load({
         if (input === null) return;
         input.focus();
       };
-      const quoteNow = () => {
-        const raw = readText();
-        if (raw === null) { dismiss(); return; }
-        const text = raw.replace(/\r\n?/gu, '\n').trim();
-        if (text === '') { dismiss(); return; }
-        if (!inputActions.insertQuote(text)) { setNotice('quote.failed'); return; }
-        clearSelection();
-        dismiss();
-      };
       const askNow = () => {
+        if (passage !== null) return;
         const raw = readText();
         if (raw === null) { dismiss(); return; }
         const normalized = normalizePassage(raw);
         if (normalized.text === '') { dismiss(); return; }
+        const key = `${sessionId}\u0000${normalized.text}`;
         setPassage(normalized);
-        setQuestion(pendingQuestions.get(`${sessionId}\u0000${normalized.text}`) ?? '');
+        setQuestion(pendingQuestions.get(key) ?? '');
         setNotice(null);
-        setQuotePlaced(false);
+        setQuotePlaced(placedQuotes.has(key));
+        setOffsets(null);
       };
       /**
        * @param text - composer text to splice in at the caret.
@@ -248,7 +361,10 @@ window.__ModuleLoader__.load({
         let placed = quotePlaced;
         if (!placed) {
           placed = inputActions.insertQuote(passage.text);
-          if (placed) setQuotePlaced(true);
+          if (placed) {
+            setQuotePlaced(true);
+            if (memoryKey !== null) placedQuotes.add(memoryKey);
+          }
         }
         const written = placed
           ? write(`\n\n${entry}`)
@@ -258,7 +374,10 @@ window.__ModuleLoader__.load({
           refocus();
           return;
         }
-        if (memoryKey !== null) pendingQuestions.delete(memoryKey);
+        if (memoryKey !== null) {
+          pendingQuestions.delete(memoryKey);
+          placedQuotes.delete(memoryKey);
+        }
         clearSelection();
         dismiss();
         if (send) inputActions.submit();
@@ -280,31 +399,42 @@ window.__ModuleLoader__.load({
         ? null
         : h('div', { className: 'ca-failed', role: 'alert' }, t(notice));
 
+      const button = h('button', {
+        ref: buttonRef,
+        type: 'button',
+        className: 'ca-action',
+        'aria-expanded': composing,
+        'aria-controls': composing ? cardId : undefined,
+        'aria-haspopup': 'dialog',
+        onPointerDown: event => { event.preventDefault() },
+        onClick: askNow,
+      }, t('action.ask'));
+
       if (!composing) {
-        return h(React.Fragment, null, style, h('div', { className: 'ca-bar', role: 'toolbar' },
-          h('button', {
-            type: 'button',
-            className: 'ca-bar-button',
-            onPointerDown: event => { event.preventDefault() },
-            onClick: quoteNow,
-          }, t('action.quote')),
-          h('button', {
-            type: 'button',
-            className: 'ca-bar-button ca-bar-ask',
-            onPointerDown: event => { event.preventDefault() },
-            onClick: askNow,
-          }, t('action.ask')),
-        ), noticeLine);
+        return h(React.Fragment, null, style, button);
       }
 
       const preview = passage.text.length > PREVIEW_CHARS
         ? `${passage.text.slice(0, PREVIEW_CHARS).trimEnd()}…`
         : passage.text;
       const canWrite = writable && question.trim() !== '';
-      return h(React.Fragment, null, style, h('div', {
+      const card = h('div', {
+        ref: cardRef,
+        id: cardId,
         className: 'ca-card',
-        role: 'group',
+        role: 'dialog',
         'aria-label': t('action.ask'),
+        style: {
+          left: offsets === null ? 0 : offsets.left,
+          top: offsets === null ? 0 : offsets.top,
+          maxHeight: offsets === null ? 'calc(100vh - 16px)' : offsets.maxHeight,
+          visibility: offsets === null ? 'hidden' : undefined,
+        },
+        onPointerDown: (event) => {
+          const target = event.target;
+          if (target !== null && typeof target.closest === 'function' && target.closest('textarea') !== null) return;
+          event.preventDefault();
+        },
       },
         h('div', { className: 'ca-passage' }, preview),
         passage.truncated ? h('div', { className: 'ca-note' }, t('compose.truncated')) : null,
@@ -351,21 +481,22 @@ window.__ModuleLoader__.load({
             onClick: () => { commit(false) },
           }, t('compose.insert')),
         ),
-      ));
+      );
+      return h(React.Fragment, null, style, button, card);
     }
 
     return {
       inject: ['slots', 'locale'],
       /**
        * @param ctx - Client root context owning the dictionaries and the
-       * shadowing cell registration.
+       * additive selection action registration.
        */
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'cite-ask: dictionaries');
-        ctx.slots.inject('conversation.chat.text-interaction', () => ctx.slots.register({
-          name: 'conversation.chat.text-interaction',
-          key: 'quote',
-          priority: -1,
+        ctx.slots.inject('conversation.chat.selection-actions', () => ctx.slots.register({
+          name: 'conversation.chat.selection-actions',
+          id: 'cite-ask',
+          order: 10,
           locale: NS,
         }, CiteAskAction));
       },

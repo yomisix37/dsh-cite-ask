@@ -1,6 +1,6 @@
 {
   "name": "dsh-cite-ask",
-  "version": "1.0.1",
+  "version": "1.1.1",
   "description": "Ask about selected text in any DSH chat message: quote the passage into the composer with your own numbered question, annotate several passages in one message, and get item-by-item answers instead of copy-pasting excerpts.",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
     "输入框"
   ],
   "engines": {
-    "dsh": ">=0.2.0-rc.1 <0.2.2 || >=0.2.2-0 <0.3.0-0"
+    "dsh": "^0.3.0-rc.2"
   },
   "exports": {
     ".": "./index.js",

@@ -35,7 +35,7 @@ Reload the page (or restart `dsh web`) after installing.
 ## Use it
 
 1. Select text in a message (mine or yours).
-2. The floating toolbar offers **Quote** and **Ask about this**.
+2. The floating selection pill shows DSH's built-in **Quote text** action, followed by this plugin's **Ask about this**.
 3. **Ask about this** opens a small card: the passage stays visible above a
    question box that already has keyboard focus.
 4. Type the question, then:
@@ -45,8 +45,8 @@ Reload the page (or restart `dsh web`) after installing.
 5. The composer receives the passage as a blockquote followed by your numbered
    question. Repeat for more passages in the same message, then send.
 
-**Quote** keeps the behaviour of DSH's selection toolbar: the full selected
-text goes into the composer as a blockquote.
+**Quote text** is DSH's own action and is no longer replaced by this plugin:
+the full selected text goes into the composer as a blockquote.
 
 ## What the model sees
 
@@ -72,19 +72,19 @@ passages keep their line breaks.
 - A question with no passage is never sent by this plugin; it always writes a
   quote first.
 - Passages longer than 4000 characters are trimmed for a question, and the card
-  says so. **Quote** is not trimmed.
+  says so. DSH's own Quote action is not trimmed.
 - A typed question survives an accidental click outside the card: select the
   same passage again and the text is restored. **Cancel** discards it.
-- The toolbar is rendered for the selection gesture that DSH's own quote
-  selection dispatches. With that built-in selection turned off, this toolbar
-  does not appear.
-- The **Ask** card replaces the presentation of DSH's selection toolbar so both
-  actions share one place; **Quote** keeps the original result.
+- This button is added to DSH's built-in Quote text pill; with DSH's built-in
+  quote selection turned off, it disappears too.
+- Since 1.1.0 it no longer replaces the built-in action; it appends beside it,
+  so other plugins can add actions to the same pill on DSH 0.3.
 
 ## Requirements
 
-DSH 0.2.x on the Web surface (`engines.dsh` declares the range). No Host-side
-code, no configuration, no network access, no install scripts.
+DSH 0.3.x on the Web surface (0.3.0-rc.2 or later within 0.3; `engines.dsh`
+declares `^0.3.0-rc.2`). DSH 0.2.x should keep 1.0.1. No Host-side code, no
+configuration, no network access, no install scripts.
 
 ## License
 
